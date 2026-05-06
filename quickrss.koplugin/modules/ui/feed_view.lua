@@ -6,6 +6,7 @@
 local Button          = require("ui/widget/button")
 local ButtonDialog    = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
+local Event           = require("ui/event")
 local InfoMessage     = require("ui/widget/infomessage")
 local Config          = require("modules/data/config")
 local Icons           = require("modules/ui/icons")
@@ -368,6 +369,7 @@ function QuickRSSUI:_fetch()
             sortByDate(articles)
             Cache.cleanOrphanedImages(articles)
             Cache.saveArticles(articles)
+            UIManager:broadcastEvent(Event:new("RSSFetchComplete"))
 
             if dns_active then
                 require("modules/lib/dns").uninstall()
