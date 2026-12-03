@@ -130,19 +130,23 @@ function ArticleItem:init()
             end
         end
 
-        thumb = FrameContainer:new{
-            padding    = 0,
-            margin     = 0,
-            bordersize = 0,
-            background = Blitbuffer.COLOR_LIGHT_GRAY,
-            ImageWidget:new{
-                file          = self.article.image_path,
-                width         = THUMB_W,
-                height        = THUMB_H,
-                scale_factor  = cover_scale,
-                file_do_cache = false,
-            },
-        }
+        -- The probe failed (e.g. unsupported file type): show a text-only card
+        -- instead of a widget that would raise again at paint time.
+        if has_thumb then
+            thumb = FrameContainer:new{
+                padding    = 0,
+                margin     = 0,
+                bordersize = 0,
+                background = Blitbuffer.COLOR_LIGHT_GRAY,
+                ImageWidget:new{
+                    file          = self.article.image_path,
+                    width         = THUMB_W,
+                    height        = THUMB_H,
+                    scale_factor  = cover_scale,
+                    file_do_cache = false,
+                },
+            }
+        end
     end
 
     -- ── Right column: meta · title · snippet ─────────────────────────────────
