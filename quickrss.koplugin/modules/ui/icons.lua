@@ -17,5 +17,6 @@ return {
     TRANSLATE = "\u{f0ac}",  -- 🌐 globe
     SEARCH    = "\u{f002}",  -- 🔍 magnifying glass
     QRCODE    = "\u{f029}",  -- ▣  QR code
+    CHECK     = "\u{f00c}",  -- ✓  check mark
     SAVE      = "\u{f02e}",  -- 🔖 bookmark
 }
