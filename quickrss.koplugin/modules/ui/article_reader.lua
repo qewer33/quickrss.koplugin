@@ -116,7 +116,7 @@ body {
     font-family: %s;
     font-size: %.1fpt;
     line-height: %.1f;
-    text-align: justify;
+    text-align: %s;
 }
 .content             { margin: 0 1em 0 1.5em; padding-top: 0.5em; }
 p                    { margin: 0.6em 0; }
@@ -130,7 +130,8 @@ a                    { text-decoration: underline; }
 .meta                { font-size: 0.85em; margin: 0 0 0.8em; }
 hr                   { border: none; border-top: 1px solid #999999; margin: 0.8em 0 1em; }
 figure               { text-align: center; margin: 0.5em 0; }
-]], font_family, scaled_size, prefs.line_spacing / 10)
+]], font_family, scaled_size, prefs.line_spacing / 10,
+       (prefs.justify == false) and "left" or "justify")
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────

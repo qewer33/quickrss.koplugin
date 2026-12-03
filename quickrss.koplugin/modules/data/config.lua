@@ -13,7 +13,7 @@
 --   Config.saveFeeds(feeds)              saves and flushes to disk
 --   Config.getArticleSettings()          → { items_per_feed, max_cache_age_days }
 --   Config.saveArticleSettings(s)        saves and flushes to disk
---   Config.getReaderSettings()           → { font_face, font_size, line_spacing }
+--   Config.getReaderSettings()           → { font_file, font_size, line_spacing, justify }
 --   Config.saveReaderSettings(s)         saves and flushes to disk
 
 local DataStorage = require("datastorage")
@@ -124,6 +124,7 @@ local DEFAULT_READER_SETTINGS = {
     font_file    = "",   -- "" = let MuPDF use its default serif
     font_size    = 21.0, -- pt (matches KOReader's default)
     line_spacing = 15,   -- x10 (15 → 1.5)
+    justify      = true, -- true = justified text, false = left-aligned
 }
 
 function Config.getReaderSettings()
@@ -136,6 +137,7 @@ function Config.getReaderSettings()
         font_file    = val("font_file"),
         font_size    = val("font_size"),
         line_spacing = val("line_spacing"),
+        justify      = val("justify"),
     }
 end
 
