@@ -929,6 +929,12 @@ function QuickRSSUI:_populateItems()
     self.footer_group:resetLayout()
     self.prev_button:enableDisable(self.show_page > 1)
     self.next_button:enableDisable(self.show_page < self.pages)
+    -- Gray out "Mark page read" when nothing on this page is unread.
+    local has_unread = false
+    for i = start_idx, end_idx do
+        if not articles[i].read then has_unread = true; break end
+    end
+    self.mark_button:enableDisable(has_unread)
 
     self.outer_group:resetLayout()
 
