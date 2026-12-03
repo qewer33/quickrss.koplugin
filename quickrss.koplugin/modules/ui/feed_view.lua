@@ -150,6 +150,11 @@ function QuickRSSUI:init()
         callback   = function() self:_openFilterDialog() end,
         bordersize = 0,
     }
+    self.mark_button = Button:new{
+        text       = Icons.CHECK .. "  " .. _("Mark page read"),
+        callback   = function() self:_markPageRead() end,
+        bordersize = 0,
+    }
     self.prev_button = Button:new{
         icon      = "chevron.left",
         callback  = function() self:prevPage() end,
@@ -186,18 +191,10 @@ function QuickRSSUI:init()
         self.next_button,
     }
 
-    -- Footer: filter button left-aligned, page nav right-aligned.
-    local filter_pad = PAD
-    local nav_w = self.page_nav:getSize().w
-    local filter_w = self.filter_button:getSize().w
-    local spacer_w = math.max(0, screen_w - filter_w - nav_w - filter_pad - PAD)
-    self.footer_group = HorizontalGroup:new{
-        align = "center",
-        HorizontalSpan:new{ width = filter_pad },
-        self.filter_button,
-        HorizontalSpan:new{ width = spacer_w },
-        self.page_nav,
-    }
+    -- Footer: filter + mark-read buttons left-aligned, page nav right-aligned.
+    -- Filled by _rebuildFooter().
+    self.footer_group = HorizontalGroup:new{ align = "center" }
+    self:_rebuildFooter()
     local footer = CenterContainer:new{
         dimen = Geom:new{ w = screen_w, h = footer_h },
         self.footer_group,
@@ -787,14 +784,46 @@ function QuickRSSUI:_rebuildFooter()
     local filter_pad = PAD
     local nav_w = self.page_nav:getSize().w
     local filter_w = self.filter_button:getSize().w
-    local spacer_w = math.max(0, screen_w - filter_w - nav_w - filter_pad - PAD)
+
+    -- Use the labelled button when it fits, otherwise just the check icon.
+    self.mark_button:setText(Icons.CHECK .. "  " .. _("Mark page read"), nil)
+    if screen_w - filter_w - self.mark_button:getSize().w - nav_w - filter_pad * 3 < 0 then
+        self.mark_button:setText(Icons.CHECK, nil)
+    end
+    local mark_w = self.mark_button:getSize().w
+    local spacer_w = math.max(0, screen_w - filter_w - mark_w - nav_w - filter_pad * 2 - PAD)
 
     self.footer_group:clear()
     self.footer_group:resetLayout()
     table.insert(self.footer_group, HorizontalSpan:new{ width = filter_pad })
     table.insert(self.footer_group, self.filter_button)
+    table.insert(self.footer_group, HorizontalSpan:new{ width = filter_pad })
+    table.insert(self.footer_group, self.mark_button)
     table.insert(self.footer_group, HorizontalSpan:new{ width = spacer_w })
     table.insert(self.footer_group, self.page_nav)
+end
+
+-- Mark every article on the current page as read.
+function QuickRSSUI:_markPageRead()
+    local articles = self.filtered or self.articles
+    local first = (self.show_page - 1) * self.items_per_page + 1
+    local last  = math.min(first + self.items_per_page - 1, #articles)
+    local changed = false
+    for i = first, last do
+        local art = articles[i]
+        if art and not art.read then
+            art.read = true
+            changed = true
+        end
+    end
+    if not changed then return end
+    Cache.saveArticles(self.articles)
+    -- Under the unread filter the marked rows drop out; keep the page number.
+    if self.filter_unread then
+        self:_applyFilter(true)
+    else
+        self:_populateItems()
+    end
 end
 
 -- Long-press context menu for a single article.
@@ -900,6 +929,12 @@ function QuickRSSUI:_populateItems()
     self.footer_group:resetLayout()
     self.prev_button:enableDisable(self.show_page > 1)
     self.next_button:enableDisable(self.show_page < self.pages)
+    -- Gray out "Mark page read" when nothing on this page is unread.
+    local has_unread = false
+    for i = start_idx, end_idx do
+        if not articles[i].read then has_unread = true; break end
+    end
+    self.mark_button:enableDisable(has_unread)
 
     self.outer_group:resetLayout()
 
