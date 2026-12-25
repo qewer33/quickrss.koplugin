@@ -15,6 +15,8 @@
 --   Config.saveArticleSettings(s)        saves and flushes to disk
 --   Config.getReaderSettings()           → { font_face, font_size, line_spacing }
 --   Config.saveReaderSettings(s)         saves and flushes to disk
+--   Config.getMinifluxSettings()         → backend URL, API key, sync options
+--   Config.saveMinifluxSettings(s)       saves and flushes to disk
 
 local DataStorage = require("datastorage")
 local lfs         = require("libs/libkoreader-lfs")
@@ -28,6 +30,17 @@ local SETTINGS_FILE = BASE_DIR .. "/settings.lua"
 -- Shown the first time the plugin is opened before the user adds their own feeds
 local DEFAULT_FEEDS = {
     { name = "Ars Technica", url = "feeds.arstechnica.com/arstechnica/index" },
+}
+
+local BACKEND_STANDALONE = "standalone"
+local BACKEND_MINIFLUX   = "miniflux"
+
+local DEFAULT_MINIFLUX_SETTINGS = {
+    backend_mode             = BACKEND_STANDALONE,
+    server_url               = "",
+    api_key                  = "",
+    max_unread               = 100,
+    auto_mark_read_on_open   = true,
 }
 
 local DEFAULT_ARTICLE_SETTINGS = {
@@ -142,5 +155,33 @@ end
 function Config.saveReaderSettings(s)
     settings():saveSetting("reader_settings", s):flush()
 end
+
+function Config.getMinifluxSettings()
+    local saved = settings():readSetting("miniflux_settings")
+    local function str(key)
+        if saved and saved[key] ~= nil then return saved[key] end
+        return DEFAULT_MINIFLUX_SETTINGS[key]
+    end
+    local auto = DEFAULT_MINIFLUX_SETTINGS.auto_mark_read_on_open
+    if saved and saved.auto_mark_read_on_open ~= nil then
+        auto = saved.auto_mark_read_on_open
+    end
+    return {
+        backend_mode           = str("backend_mode"),
+        server_url             = str("server_url"),
+        api_key                = str("api_key"),
+        max_unread             = (saved and saved.max_unread ~= nil)
+                                    and saved.max_unread
+                                    or DEFAULT_MINIFLUX_SETTINGS.max_unread,
+        auto_mark_read_on_open = auto,
+    }
+end
+
+function Config.saveMinifluxSettings(s)
+  settings():saveSetting("miniflux_settings", s):flush()
+end
+
+Config.BACKEND_STANDALONE = BACKEND_STANDALONE
+Config.BACKEND_MINIFLUX   = BACKEND_MINIFLUX
 
 return Config

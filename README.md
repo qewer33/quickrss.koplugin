@@ -42,6 +42,11 @@ A fast, standalone and easy to use RSS reader plugin for [KOReader](https://gith
 - Configurable cache expiry (default: 10 days)
 - Configurable per-feed article limit (default: 20 articles)
 
+**Miniflux sync (optional)**
+- Two-way sync with a self-hosted [Miniflux](https://miniflux.app/) server while keeping QuickRSS’s mixed-feed card UI
+- Download unread entries via `GET /v1/entries`; push read/unread changes via `PUT /v1/entries` with an offline queue that flushes before each sync
+- Toggle **Standalone** vs **Miniflux** in **Settings → Miniflux sync**; standalone OPML/RSS mode is unchanged when Miniflux is off
+
 **OPML support**
 - Feeds are stored as a .opml file
 - Can be edited from a computer (`koreader/quickrss/feeds.opml`) or directly from the UI (**≡** → **Feeds**)
@@ -60,6 +65,36 @@ A fast, standalone and easy to use RSS reader plugin for [KOReader](https://gith
 2. Restart KOReader.
 3. Open the search menu → **QuickRSS**.
 
+#### Kindle (Paperwhite / KOReader + ZenOS)
+
+Copy `quickrss.koplugin/` (or install from `quickrss.koplugin.zip` via `scripts/package.sh`) to:
+
+`/mnt/us/extensions/koreader/plugins/quickrss.koplugin/`
+
+Data is stored under `/mnt/us/extensions/koreader/quickrss/`.
+
+### Miniflux setup
+
+1. On your Miniflux server, open **Settings → API Keys** and create a key.
+2. In QuickRSS: **≡ → Settings → Miniflux sync**.
+3. Set **Backend mode** to **Miniflux**, enter **Server URL** (e.g. `https://miniflux.home.arpa`) and paste the **API key** (shown masked after saving).
+4. Tap **Test connection** (calls `GET /v1/me`) to confirm the Kindle can reach your server.
+5. Use **≡ → Sync Miniflux** to download unread articles (thumbnails and images are cached for offline reading).
+
+**Persisted settings** live in `quickrss/settings.lua` under the `miniflux_settings` table:
+
+```lua
+["miniflux_settings"] = {
+    backend_mode = "miniflux",           -- or "standalone"
+    server_url = "https://miniflux.example.com",
+    api_key = "your-api-key-here",
+    max_unread = 100,
+    auto_mark_read_on_open = true,
+},
+```
+
+Pending read/unread updates while offline are stored in `quickrss/miniflux_queue.lua` and uploaded automatically at the start of the next sync.
+
 ### Development (Linux desktop)
 
 ```bash
@@ -67,6 +102,26 @@ A fast, standalone and easy to use RSS reader plugin for [KOReader](https://gith
 ```
 
 This syncs the plugin to `~/.config/koreader/plugins/quickrss.koplugin/`, kills any running KOReader instance, and restarts it.
+
+**Package for device install:**
+
+```bash
+./scripts/package.sh
+```
+
+Produces `quickrss.koplugin.zip` with a top-level `quickrss.koplugin/` folder ready for `koreader/plugins/`.
+
+**Run Miniflux unit tests** (plain Lua / LuaJIT):
+
+```bash
+lua tests/run_tests.lua
+```
+
+**Syntax-check plugin Lua:**
+
+```bash
+find quickrss.koplugin -name '*.lua' -print0 | xargs -0 luac -p
+```
 
 ## Usage
 
@@ -110,6 +165,7 @@ Tap **≡** → **Settings** to configure:
 | Full-text extraction | On | Fetch full article text for truncated feeds via extraction service |
 | Extraction URL | Default | URL of the full-text extraction service (for self-hosted instances) |
 | Custom DNS routing | Off | Use alternative DNS servers to fix missing images on some devices (see below) |
+| Miniflux sync | Standalone | Open **Configure…** for backend mode, server URL, API key, sync limits, and connection test |
 
 Reader font, font size, and line spacing can be changed from within any open article via the **⚙** icon in the title bar.
 
@@ -153,6 +209,9 @@ quickrss.koplugin/
     │   └── icons.lua           Unicode icon constants
     ├── data/                   Data, persistence, and networking
     │   ├── config.lua          Persistent settings (feeds, article limits, reader prefs)
+    │   ├── miniflux_client.lua Miniflux REST API client
+    │   ├── miniflux.lua        Miniflux sync orchestration and read-state helpers
+    │   ├── miniflux_queue.lua  Offline read/unread upload queue
     │   ├── cache.lua           Article and image cache management
     │   ├── parser.lua          RSS / Atom feed fetching and parsing
     │   ├── opml.lua            OPML feed-list reader / writer
@@ -176,8 +235,9 @@ All plugin data is stored in a dedicated `quickrss/` directory inside the KORead
 | File / Directory | Contents |
 |---|---|
 | `feeds.opml` | Feed list (OPML — edit this on your computer) |
-| `settings.lua` | Article and reader settings |
+| `settings.lua` | Article, reader, and Miniflux settings |
 | `cache.lua` | Cached article list and last-fetched timestamp |
+| `miniflux_queue.lua` | Pending Miniflux read/unread updates (offline queue) |
 | `images/` | Downloaded article images and thumbnails |
 
 ### Editing feeds on a computer

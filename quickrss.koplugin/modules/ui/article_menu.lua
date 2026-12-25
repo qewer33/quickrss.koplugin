@@ -10,6 +10,8 @@
 
 local ButtonDialog   = require("ui/widget/buttondialog")
 local Cache          = require("modules/data/cache")
+local Miniflux       = require("modules/data/miniflux")
+local Queue          = require("modules/data/miniflux_queue")
 local Device         = require("device")
 local Font           = require("ui/font")
 local Icons          = require("modules/ui/icons")
@@ -68,12 +70,27 @@ function ArticleMenu.show(article, articles, on_change)
             end }},
             {{ text = Icons.BOOK .. "  " .. (article.read and _("Mark as Unread") or _("Mark as Read")), callback = function()
                 UIManager:close(dialog)
-                article.read = not article.read
-                Cache.saveArticles(articles)
+                local want_read = not article.read
+                if Miniflux.isEnabled() and article.miniflux_id then
+                    Miniflux.applyReadState(article, articles, want_read,
+                        { prune_assets = true })
+                else
+                    article.read = want_read
+                    Cache.saveArticles(articles)
+                end
                 if on_change then on_change() end
             end }},
             {{ text = Icons.CLEAR .. "  " .. _("Delete From Cache"), callback = function()
                 UIManager:close(dialog)
+                if Miniflux.isEnabled() and article.miniflux_id then
+                    Queue.enqueue(article.miniflux_id, "read")
+                    pcall(function()
+                        local Config = require("modules/data/config")
+                        local Client = require("modules/data/miniflux_client")
+                        local ms = Config.getMinifluxSettings()
+                        Client.flushQueue(ms.server_url, ms.api_key)
+                    end)
+                end
                 for i = #articles, 1, -1 do
                     if articles[i] == article then
                         table.remove(articles, i)

@@ -21,6 +21,7 @@ local LineWidget      = require("ui/widget/linewidget")
 local Cache           = require("modules/data/cache")
 local lfs             = require("libs/libkoreader-lfs")
 local Parser          = require("modules/data/parser")
+local Miniflux        = require("modules/data/miniflux")
 local Size            = require("ui/size")
 local T               = require("ffi/util").template
 local TextBoxWidget   = require("ui/widget/textboxwidget")
@@ -254,9 +255,192 @@ function QuickRSSUI:_loadFromCache()
     end
 end
 
+-- Download thumbnails and inline images for a fresh article list.
+function QuickRSSUI:_postProcessArticles(articles, cached_by_link)
+    cached_by_link = cached_by_link or {}
+    local AR = require("modules/data/images")
+    local img_settings = Config.getArticleSettings()
+
+    for _, art in ipairs(articles) do
+        local cached = cached_by_link[art.link]
+            or (art.miniflux_id and cached_by_link["id:" .. tostring(art.miniflux_id)])
+        if cached and cached.image_path
+        and lfs.attributes(cached.image_path, "mode") == "file" then
+            art.image_path = cached.image_path
+        end
+    end
+
+    collectgarbage("collect")
+
+    if img_settings.thumbnails_enabled then
+        local thumb_todo = {}
+        for _, art in ipairs(articles) do
+            if art.image_url and not art.image_path then
+                table.insert(thumb_todo, art)
+            end
+        end
+        if #thumb_todo > 0 then
+            local thumb_msg = _("Downloading thumbnails… (%1/%2)")
+            for j, art in ipairs(thumb_todo) do
+                if not self._closed and (j == 1 or j % 5 == 0 or j == #thumb_todo) then
+                    self:_showStatus(T(thumb_msg, j, #thumb_todo))
+                    UIManager:forceRePaint()
+                end
+                local ok, fname = pcall(AR.downloadImage, art.image_url)
+                if ok and fname then
+                    art.image_path = AR.IMAGE_DIR .. "/" .. fname
+                end
+            end
+        end
+    else
+        for _, art in ipairs(articles) do
+            art.image_path = nil
+        end
+    end
+
+    collectgarbage("collect")
+
+    if img_settings.article_images_enabled then
+        local img_arts = {}
+        for _, art in ipairs(articles) do
+            if art.content
+            and art.content:find("<[Ii][Mm][Gg]")
+            and art.content:find('src%s*=%s*["\']https?://') then
+                table.insert(img_arts, art)
+            end
+        end
+        if #img_arts > 0 then
+            local img_msg = _("Caching inline images… (%1/%2)")
+            for j, art in ipairs(img_arts) do
+                if not self._closed and (j == 1 or j % 5 == 0 or j == #img_arts) then
+                    self:_showStatus(T(img_msg, j, #img_arts))
+                    UIManager:forceRePaint()
+                end
+                local ok, localized = pcall(function()
+                    return AR.localizeImages(AR.constrainImages(art.content))
+                end)
+                if ok and localized then
+                    art.content = localized
+                end
+            end
+        end
+    end
+end
+
+function QuickRSSUI:_applyFetchedArticles(articles, errors, dns_active)
+    sortByDate(articles)
+    Cache.cleanOrphanedImages(articles)
+    Cache.saveArticles(articles)
+
+    if dns_active then
+        require("modules/lib/dns").uninstall()
+    end
+
+    if self._closed then return end
+
+    if #articles == 0 then
+        self:_showStatus(_("No articles found.\nCheck your feeds."))
+    else
+        local old_read  = {}
+        local old_saved = {}
+        for _, art in ipairs(self.articles) do
+            if art.link then
+                if art.read  then old_read[art.link]  = true end
+                if art.saved then old_saved[art.link] = true end
+            end
+        end
+        if not Miniflux.isEnabled() then
+            for _, art in ipairs(articles) do
+                if old_read[art.link]  then art.read  = true end
+                if old_saved[art.link] then art.saved = true end
+            end
+            local dismissed = Cache.loadDismissed()
+            if next(dismissed) then
+                local kept = {}
+                for _, art in ipairs(articles) do
+                    if art.saved or not (art.link and dismissed[art.link]) then
+                        table.insert(kept, art)
+                    end
+                end
+                articles = kept
+            end
+        else
+            for _, art in ipairs(articles) do
+                if old_saved[art.link] then art.saved = true end
+            end
+        end
+        Cache.saveArticles(articles)
+        self.articles = articles
+        self:_applyFilter()
+
+        if errors and #errors > 0 then
+            local Notification = require("ui/widget/notification")
+            UIManager:show(Notification:new{
+                text = T(_("%1 error(s) during sync"), #errors),
+            })
+        end
+    end
+end
+
+function QuickRSSUI:_fetchMiniflux()
+    self:_showStatus(_("Syncing Miniflux…"))
+    UIManager:forceRePaint()
+
+    local dns_active = Config.getArticleSettings().custom_dns
+    if dns_active then
+        require("modules/lib/dns").install()
+    end
+
+    local old_articles = Cache.loadArticles(999999)
+    local cached_by_link = {}
+    for _, art in ipairs(old_articles) do
+        if art.link and art.link ~= "" then
+            cached_by_link[art.link] = art
+        end
+        if art.miniflux_id then
+            cached_by_link["id:" .. tostring(art.miniflux_id)] = art
+        end
+    end
+
+    local NetworkMgr = require("ui/network/manager")
+    local function doSync()
+        local articles, errors = Miniflux.sync(Config.getMinifluxSettings(), function(msg)
+            if not self._closed then
+                self:_showStatus(msg)
+                UIManager:forceRePaint()
+            end
+        end)
+
+        if not articles then
+            if dns_active then require("modules/lib/dns").uninstall() end
+            if not self._closed then
+                self:_showStatus(T(_("Miniflux sync failed:\n%1"),
+                    table.concat(errors or {}, "\n")))
+            end
+            return
+        end
+
+        self:_postProcessArticles(articles, cached_by_link)
+        self:_applyFetchedArticles(articles, errors, dns_active)
+    end
+
+    if NetworkMgr:isConnected() then
+        doSync()
+    else
+        NetworkMgr:runWhenOnline(function()
+            UIManager:nextTick(doSync)
+        end)
+    end
+end
+
 -- Fetch all configured feeds, save to cache, and repopulate the list.
 -- Triggered by the ↻ button in the title bar.
 function QuickRSSUI:_fetch()
+    if Miniflux.isEnabled() then
+        self:_fetchMiniflux()
+        return
+    end
+
     self:_showStatus(_("Loading…"))
     -- Force an immediate screen flush so "Loading…" is visible before the
     -- blocking HTTP calls begin (setDirty alone won't repaint until the
@@ -286,135 +470,8 @@ function QuickRSSUI:_fetch()
     Parser.fetchAll(
         feeds,
         function(articles, errors)
-            -- Guard: if the user closed the UI while fetching, bail out.
-            -- The cache is still saved so the next open picks up results.
-            local AR = require("modules/data/images")
-            local img_settings = Config.getArticleSettings()
-
-            -- Carry over image_path from cached articles so we don't
-            -- re-download thumbnails that are already on disk.
-            -- Verify the file still exists — if it was deleted (e.g. by
-            -- cleanOrphanedImages after an images-off fetch cycle), skip
-            -- the carry-over so the image gets re-downloaded.
-            for _, art in ipairs(articles) do
-                local cached = cached_by_link[art.link]
-                if cached and cached.image_path
-                and lfs.attributes(cached.image_path, "mode") == "file" then
-                    art.image_path = cached.image_path
-                end
-            end
-
-            -- Force GC to close lingering SSL sockets from feed fetching
-            -- and full-text enrichment.  On e-readers the file descriptor
-            -- limit is low; without this, DNS lookups can fail with
-            -- "No address associated with hostname" for later requests.
-            collectgarbage("collect")
-
-            if img_settings.thumbnails_enabled then
-                -- Download thumbnails only for NEW articles (have image_url
-                -- but no image_path yet from the cache merge above).
-                local thumb_todo = {}
-                for _, art in ipairs(articles) do
-                    if art.image_url and not art.image_path then
-                        table.insert(thumb_todo, art)
-                    end
-                end
-                if #thumb_todo > 0 then
-                    local thumb_msg = _("Downloading thumbnails… (%1/%2)")
-                    for j, art in ipairs(thumb_todo) do
-                        if not self._closed and (j == 1 or j % 5 == 0 or j == #thumb_todo) then
-                            self:_showStatus(T(thumb_msg, j, #thumb_todo))
-                            UIManager:forceRePaint()
-                        end
-                        local fname = AR.downloadImage(art.image_url)
-                        if fname then
-                            art.image_path = AR.IMAGE_DIR .. "/" .. fname
-                        end
-                    end
-                end
-            else
-                -- Thumbnails disabled: clear image_path so article_item
-                -- doesn't render stale thumbnails.
-                for _, art in ipairs(articles) do
-                    art.image_path = nil
-                end
-            end
-
-            collectgarbage("collect")
-
-            if img_settings.article_images_enabled then
-                -- Pre-download inline images only for articles that still have
-                -- remote URLs in their content (skip already-localized ones).
-                local img_arts = {}
-                for _, art in ipairs(articles) do
-                    if art.content
-                    and art.content:find("<[Ii][Mm][Gg]")
-                    and art.content:find('src%s*=%s*["\']https?://') then
-                        table.insert(img_arts, art)
-                    end
-                end
-                if #img_arts > 0 then
-                    local img_msg = _("Caching inline images… (%1/%2)")
-                    for j, art in ipairs(img_arts) do
-                        if not self._closed and (j == 1 or j % 5 == 0 or j == #img_arts) then
-                            self:_showStatus(T(img_msg, j, #img_arts))
-                            UIManager:forceRePaint()
-                        end
-                        art.content = AR.localizeImages(AR.constrainImages(art.content))
-                    end
-                end
-            end
-
-            sortByDate(articles)
-            Cache.cleanOrphanedImages(articles)
-            Cache.saveArticles(articles)
-
-            if dns_active then
-                require("modules/lib/dns").uninstall()
-            end
-
-            -- If the UI was closed mid-fetch, don't touch the widget tree.
-            if self._closed then return end
-
-            if #articles == 0 then
-                self:_showStatus(_("No articles found.\nCheck your feeds."))
-            else
-                -- Preserve read and saved state from old articles
-                local old_read  = {}
-                local old_saved = {}
-                for _, art in ipairs(self.articles) do
-                    if art.link then
-                        if art.read  then old_read[art.link]  = true end
-                        if art.saved then old_saved[art.link] = true end
-                    end
-                end
-                for _, art in ipairs(articles) do
-                    if old_read[art.link]  then art.read  = true end
-                    if old_saved[art.link] then art.saved = true end
-                end
-                -- Filter out dismissed articles (but keep saved ones)
-                local dismissed = Cache.loadDismissed()
-                if next(dismissed) then
-                    local kept = {}
-                    for _, art in ipairs(articles) do
-                        if art.saved or not (art.link and dismissed[art.link]) then
-                            table.insert(kept, art)
-                        end
-                    end
-                    articles = kept
-                end
-                Cache.saveArticles(articles)
-                self.articles = articles
-                self:_applyFilter()
-
-                -- Notify about partial failures (some feeds succeeded, some didn't)
-                if errors and #errors > 0 then
-                    local Notification = require("ui/widget/notification")
-                    UIManager:show(Notification:new{
-                        text = T(_("%1 feed(s) failed to load"), #errors),
-                    })
-                end
-            end
+            self:_postProcessArticles(articles, cached_by_link)
+            self:_applyFetchedArticles(articles, errors, dns_active)
         end,
         function(err)
             if dns_active then
@@ -476,12 +533,16 @@ function QuickRSSUI:_openMenu()
     dialog = ButtonDialog:new{
         buttons = {
             -- Primary action: full-width fetch button
-            {{ text = Icons.FETCH .. "  " .. _("Fetch Articles"), callback = function()
+            {{ text = Icons.FETCH .. "  " .. (Miniflux.isEnabled()
+                    and _("Sync Miniflux") or _("Fetch Articles")), callback = function()
                 UIManager:close(dialog)
                 local ConfirmBox = require("ui/widget/confirmbox")
+                local confirm_text = Miniflux.isEnabled()
+                    and _("Sync unread articles from Miniflux?\nThis may take a moment.")
+                    or _("Fetch articles from all feeds?\nThis may take a moment.")
                 UIManager:show(ConfirmBox:new{
-                    text = _("Fetch articles from all feeds?\nThis may take a moment."),
-                    ok_text = _("Fetch"),
+                    text = confirm_text,
+                    ok_text = Miniflux.isEnabled() and _("Sync") or _("Fetch"),
                     ok_callback = function()
                         -- Defer to next tick so the ConfirmBox visually
                         -- closes before the blocking fetch begins.
@@ -647,7 +708,7 @@ end
 -- Show a brief about dialog.
 function QuickRSSUI:_openAbout()
     UIManager:show(InfoMessage:new{
-        text = "QuickRSS v0.2.1\n"
+        text = "QuickRSS v0.3.0\n"
             .. "by qewer33\n\n"
             .. "A fast, standalone RSS reader for KOReader.\n\n"
             .. "Feeds are stored in quickrss/feeds.opml in your KOReader "
@@ -831,14 +892,31 @@ function QuickRSSUI:_populateItems()
 
     local art_settings = require("modules/data/config").getArticleSettings()
     for i = start_idx, end_idx do
+        local list_article = articles[i]
+        local full_index = i
+        if self.filtered then
+            for j, a in ipairs(self.articles) do
+                if a == list_article then
+                    full_index = j
+                    break
+                end
+            end
+        end
         local item = ArticleItem:new{
             width        = self.item_width,
             height       = ITEM_HEIGHT,
-            article      = articles[i],
+            article      = list_article,
             art_settings = art_settings,
             -- Tap opens the article in the HTML reader.
             callback = function(article)
-                if not article.read then
+                if Miniflux.isEnabled() then
+                    Miniflux.markReadOnOpen(article, self.articles)
+                    if self.filter_unread then
+                        self:_applyFilter(true)
+                    else
+                        self:_populateItems()
+                    end
+                elseif not article.read then
                     article.read = true
                     Cache.saveArticles(self.articles)
                     if self.filter_unread then
@@ -857,8 +935,8 @@ function QuickRSSUI:_populateItems()
                     local ArticleReader = require("modules/ui/article_reader")
                     UIManager:show(ArticleReader:new{
                         article       = article,
-                        articles      = articles,
-                        article_index = i,
+                        articles      = self.articles,
+                        article_index = full_index,
                         on_close      = function()
                             Cache.saveArticles(self.articles)
                             if self.filter_unread then

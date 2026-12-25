@@ -53,6 +53,8 @@ function SettingsUI:init()
 
     -- Current settings (merged with defaults)
     self.s = Config.getArticleSettings()
+    local miniflux_summary = Config.getMinifluxSettings().backend_mode
+        == Config.BACKEND_MINIFLUX and _("Miniflux") or _("Standalone")
 
     -- ── Popup width ───────────────────────────────────────────────────────────
     local popup_w = math.floor(screen_w * 0.9)
@@ -134,6 +136,13 @@ function SettingsUI:init()
     local row8 = makeRow(_("Custom DNS routing"), self.dns_val,
                          function() self:_toggleCustomDns() end)
 
+    self.miniflux_val = TextWidget:new{
+        text = miniflux_summary,
+        face = VALUE_FACE,
+    }
+    local row9 = makeRow(_("Miniflux sync"), self.miniflux_val,
+                         function() self:_openMinifluxSettings() end)
+
     self.rows_group = VerticalGroup:new{
         align = "left",
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row1 },
@@ -144,10 +153,11 @@ function SettingsUI:init()
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row6 },
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row7 },
         CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row8 },
+        CenterContainer:new{ dimen = Geom:new{ w = popup_w, h = ROW_H }, row9 },
     }
 
     -- ── Popup frame ───────────────────────────────────────────────────────────
-    local rows_content_h = ROW_H * 8
+    local rows_content_h = ROW_H * 9
     local popup_h        = title_bar_h + rows_content_h + 2 * Size.border.window
 
     local popup = FrameContainer:new{
@@ -270,6 +280,19 @@ function SettingsUI:_toggleCustomDns()
     self.dns_val:setText(self.s.custom_dns and _("On") or _("Off"))
     self.rows_group:resetLayout()
     UIManager:setDirty(self, function() return "ui", self.dimen end)
+end
+
+function SettingsUI:_openMinifluxSettings()
+    local MinifluxSettingsUI = require("modules/ui/miniflux_settings")
+    UIManager:show(MinifluxSettingsUI:new{
+        on_close = function()
+            local ms = Config.getMinifluxSettings()
+            self.miniflux_val:setText(
+                ms.backend_mode == Config.BACKEND_MINIFLUX and _("Miniflux") or _("Standalone"))
+            self.rows_group:resetLayout()
+            UIManager:setDirty(self, function() return "ui", self.dimen end)
+        end,
+    })
 end
 
 function SettingsUI:_editFulltextUrl()

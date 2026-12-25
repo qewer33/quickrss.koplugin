@@ -580,7 +580,12 @@ function ArticleReader:_navigateTo(new_idx)
         return
     end
     local target = self.articles[new_idx]
-    target.read = true  -- mark on shared object; saved when user exits reader
+    local Miniflux = require("modules/data/miniflux")
+    if Miniflux.isEnabled() then
+        Miniflux.markReadOnOpen(target, self.articles)
+    else
+        target.read = true
+    end
     self._navigating = true  -- suppress on_close callback
     UIManager:close(self)
     UIManager:show(ArticleReader:new{

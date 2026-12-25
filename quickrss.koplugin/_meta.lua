@@ -1,6 +1,6 @@
 return {
     name = "QuickRSS",
-    description = "A fast, standalone RSS reader for KOReader",
-    version = "0.2.1",
+    description = "RSS reader for KOReader with optional Miniflux sync",
+    version = "0.3.0",
     author = "qewer33",
 }
